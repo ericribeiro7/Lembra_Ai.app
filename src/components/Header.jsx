@@ -1,13 +1,11 @@
+import logoHorizontal from '../../lembra-ai-logo/3-svg/logo-horizontal.svg'
+
 function Header() {
   return (
     <header className="header">
       <div className="header-logo">
-        <img src="/logo.png" alt="Lembra Aí" className="logo-image" />
-        <span className="logo-text">Lembra Aí</span>
+        <img className="logo-image" src={logoHorizontal} alt="Lembra Aí" />
       </div>
-      <button className="header-profile">
-        👤
-      </button>
     </header>
   )
 }

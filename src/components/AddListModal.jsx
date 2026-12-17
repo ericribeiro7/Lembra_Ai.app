@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import Icon from './Icon'
 
 function AddListModal({ onAdd, onClose }) {
   const [name, setName] = useState('')
@@ -22,10 +23,13 @@ function AddListModal({ onAdd, onClose }) {
 
   return (
     <div className="modal-overlay" onClick={onClose}>
-      <div className="modal" onClick={(e) => e.stopPropagation()}>
+      <div className="modal list-modal" onClick={(e) => e.stopPropagation()}>
+        <span className="modal-handle" aria-hidden="true" />
         <header className="modal-header">
           <h2>Nova Lista</h2>
-          <button className="modal-close" onClick={onClose}>✕</button>
+          <button className="modal-close" onClick={onClose} aria-label="Fechar">
+            <Icon name="close" />
+          </button>
         </header>
         
         <form className="modal-form" onSubmit={handleSubmit}>
@@ -36,6 +40,7 @@ function AddListModal({ onAdd, onClose }) {
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="Ex: Compras do Mês"
+              required
               autoFocus
             />
           </div>
@@ -48,7 +53,7 @@ function AddListModal({ onAdd, onClose }) {
               className="month-select"
             >
               <option value="">Selecione um mês</option>
-              {months.map((m, i) => (
+              {months.map(m => (
                 <option key={m} value={`${m} ${currentYear}`}>
                   {m} {currentYear}
                 </option>
@@ -67,7 +72,7 @@ function AddListModal({ onAdd, onClose }) {
                   setMonth(`${months[currentMonth]} ${currentYear}`)
                 }}
               >
-                📅 Mês Atual
+                Mês Atual
               </button>
               <button 
                 type="button" 
@@ -79,7 +84,7 @@ function AddListModal({ onAdd, onClose }) {
                   setMonth(`${months[nextMonth]} ${year}`)
                 }}
               >
-                📆 Próximo Mês
+                Próximo Mês
               </button>
             </div>
           </div>

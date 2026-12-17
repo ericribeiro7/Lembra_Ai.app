@@ -4,12 +4,22 @@
   box-sizing: border-box;
 }
 
+html {
+  width: 100%;
+  min-height: 100%;
+}
+
 body {
-  font-family: 'Inter', 'Poppins', -apple-system, BlinkMacSystemFont, sans-serif;
-  background: #f3f4f6;
+  font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+  background: #f2f6f3;
+  width: 100%;
   min-height: 100vh;
+  min-height: 100dvh;
+  overflow-x: clip;
 }
 
 #root {
+  width: 100%;
   min-height: 100vh;
+  min-height: 100dvh;
 }

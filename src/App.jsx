@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import Header from './components/Header'
 import BottomNav from './components/BottomNav'
 import HomePage from './components/HomePage'
@@ -7,7 +7,32 @@ import ShoppingLists from './components/ShoppingLists'
 import ShoppingList from './components/ShoppingList'
 import AddNoteModal from './components/AddNoteModal'
 import AddListModal from './components/AddListModal'
+import Icon from './components/Icon'
+import ScanListFlow from './components/ScanListFlow'
 import './App.css'
+
+const NOTES_KEY = 'lembra-ai:notes'
+const LISTS_KEY = 'lembra-ai:shopping-lists'
+const ITEMS_KEY = 'lembra-ai:shopping-items:'
+
+function readCollection(key) {
+  const storedValue = localStorage.getItem(key)
+  if (!storedValue) return []
+
+  const value = JSON.parse(storedValue)
+  if (!Array.isArray(value)) {
+    throw new Error(`Os dados salvos em "${key}" estão inválidos.`)
+  }
+  return value
+}
+
+function saveCollection(key, value) {
+  localStorage.setItem(key, JSON.stringify(value))
+}
+
+function createId() {
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
+}
 
 function App() {
   const [activeView, setActiveView] = useState('home')
@@ -15,182 +40,235 @@ function App() {
   const [shoppingLists, setShoppingLists] = useState([])
   const [selectedList, setSelectedList] = useState(null)
   const [shoppingItems, setShoppingItems] = useState([])
-  const [showAddNoteModal, setShowAddNoteModal] = useState(false)
   const [showAddListModal, setShowAddListModal] = useState(false)
+  const [editingNote, setEditingNote] = useState(null)
   const [searchTerm, setSearchTerm] = useState('')
+  const [actionError, setActionError] = useState('')
 
-  // Carregar dados do backend
   useEffect(() => {
-    fetchNotes()
-    fetchShoppingLists()
+    try {
+      setNotes(readCollection(NOTES_KEY))
+      setShoppingLists(readCollection(LISTS_KEY))
+    } catch (error) {
+      console.error('Erro ao carregar dados salvos:', error)
+      setActionError('Não foi possível carregar os dados salvos neste dispositivo.')
+    }
   }, [])
 
-  // Carregar itens quando selecionar uma lista
   useEffect(() => {
-    if (selectedList) {
-      fetchListItems(selectedList.id)
+    if (!selectedList) return
+
+    try {
+      setShoppingItems(readCollection(`${ITEMS_KEY}${selectedList.id}`))
+    } catch (error) {
+      console.error('Erro ao carregar itens da lista:', error)
+      setActionError('Não foi possível carregar os itens desta lista.')
     }
   }, [selectedList])
 
-  const fetchNotes = async () => {
+  const performAction = (errorMessage, action) => {
     try {
-      const res = await fetch('/api/notes')
-      const data = await res.json()
-      setNotes(data)
-    } catch (err) {
-      console.error('Erro ao carregar notas:', err)
+      action()
+      setActionError('')
+      return true
+    } catch (error) {
+      console.error(errorMessage, error)
+      setActionError(errorMessage)
+      return false
     }
   }
 
-  const fetchShoppingLists = async () => {
-    try {
-      const res = await fetch('/api/shopping-lists')
-      const data = await res.json()
-      setShoppingLists(data)
-    } catch (err) {
-      console.error('Erro ao carregar listas:', err)
+  const addNote = (note) => performAction(
+    'Não foi possível salvar a nota. Tente novamente.',
+    () => {
+      const newNote = { ...note, id: createId(), created_at: new Date().toISOString() }
+      const updatedNotes = [newNote, ...notes]
+      saveCollection(NOTES_KEY, updatedNotes)
+      setNotes(updatedNotes)
+      setSearchTerm('')
+      setActiveView('notes')
     }
-  }
+  )
 
-  const fetchListItems = async (listId) => {
-    try {
-      const res = await fetch(`/api/shopping-lists/${listId}/items`)
-      const data = await res.json()
-      setShoppingItems(data)
-    } catch (err) {
-      console.error('Erro ao carregar itens:', err)
+  const deleteNote = (id) => performAction(
+    'Não foi possível excluir a nota. Tente novamente.',
+    () => {
+      const updatedNotes = notes.filter(note => note.id !== id)
+      saveCollection(NOTES_KEY, updatedNotes)
+      setNotes(updatedNotes)
     }
-  }
+  )
 
-  // Notes actions
-  const addNote = async (note) => {
-    try {
-      const res = await fetch('/api/notes', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(note)
-      })
-      const newNote = await res.json()
-      setNotes([newNote, ...notes])
-      setShowAddNoteModal(false)
-    } catch (err) {
-      console.error('Erro ao adicionar nota:', err)
+  const updateNote = (id, noteChanges) => performAction(
+    'Não foi possível atualizar a nota. Tente novamente.',
+    () => {
+      const updatedNotes = notes.map(note => (
+        note.id === id ? { ...note, ...noteChanges } : note
+      ))
+      saveCollection(NOTES_KEY, updatedNotes)
+      setNotes(updatedNotes)
+      setEditingNote(null)
+      setSearchTerm('')
+      setActiveView('notes')
     }
-  }
+  )
 
-  const deleteNote = async (id) => {
-    try {
-      await fetch(`/api/notes/${id}`, { method: 'DELETE' })
-      setNotes(notes.filter(note => note.id !== id))
-    } catch (err) {
-      console.error('Erro ao deletar nota:', err)
-    }
-  }
-
-  // Shopping Lists actions
-  const createShoppingList = async (listData) => {
-    try {
-      const res = await fetch('/api/shopping-lists', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(listData)
-      })
-      const newList = await res.json()
-      setShoppingLists([newList, ...shoppingLists])
+  const createShoppingList = (listData) => performAction(
+    'Não foi possível criar a lista. Tente novamente.',
+    () => {
+      const newList = {
+        ...listData,
+        id: createId(),
+        created_at: new Date().toISOString(),
+        total_items: 0,
+        pending_items: 0
+      }
+      const updatedLists = [newList, ...shoppingLists]
+      saveCollection(LISTS_KEY, updatedLists)
+      setShoppingLists(updatedLists)
       setShowAddListModal(false)
-    } catch (err) {
-      console.error('Erro ao criar lista:', err)
     }
-  }
+  )
 
-  const deleteShoppingList = async (id) => {
-    try {
-      await fetch(`/api/shopping-lists/${id}`, { method: 'DELETE' })
-      setShoppingLists(shoppingLists.filter(list => list.id !== id))
-    } catch (err) {
-      console.error('Erro ao deletar lista:', err)
+  const deleteShoppingList = (id) => performAction(
+    'Não foi possível excluir a lista. Tente novamente.',
+    () => {
+      const updatedLists = shoppingLists.filter(list => list.id !== id)
+      saveCollection(LISTS_KEY, updatedLists)
+      localStorage.removeItem(`${ITEMS_KEY}${id}`)
+      setShoppingLists(updatedLists)
+      if (selectedList?.id === id) {
+        setSelectedList(null)
+        setShoppingItems([])
+        setActiveView('shopping')
+      }
     }
-  }
+  )
 
-  // Shopping Items actions
-  const addShoppingItem = async (itemName) => {
+  const addShoppingItem = (itemName, quantity) => {
     if (!selectedList) return
-    try {
-      const res = await fetch(`/api/shopping-lists/${selectedList.id}/items`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: itemName, checked: false })
-      })
-      const newItem = await res.json()
-      setShoppingItems([...shoppingItems, newItem])
-      // Atualizar contagem na lista
-      setShoppingLists(shoppingLists.map(l => 
-        l.id === selectedList.id 
-          ? { ...l, total_items: l.total_items + 1, pending_items: l.pending_items + 1 }
-          : l
+    performAction('Não foi possível adicionar o item. Tente novamente.', () => {
+      const newItem = { id: createId(), name: itemName, quantity, checked: false }
+      const updatedItems = [...shoppingItems, newItem]
+      const updatedLists = shoppingLists.map(list => (
+        list.id === selectedList.id
+          ? { ...list, total_items: list.total_items + 1, pending_items: list.pending_items + 1 }
+          : list
       ))
-    } catch (err) {
-      console.error('Erro ao adicionar item:', err)
-    }
+      saveCollection(`${ITEMS_KEY}${selectedList.id}`, updatedItems)
+      saveCollection(LISTS_KEY, updatedLists)
+      setShoppingItems(updatedItems)
+      setShoppingLists(updatedLists)
+    })
   }
 
-  const toggleShoppingItem = async (id) => {
-    const item = shoppingItems.find(i => i.id === id)
-    try {
-      await fetch(`/api/shopping-items/${id}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ checked: !item.checked })
-      })
-      setShoppingItems(shoppingItems.map(i => 
-        i.id === id ? { ...i, checked: !i.checked } : i
+  const updateShoppingItem = (id, name, quantity) => performAction(
+    'Não foi possível atualizar o item. Tente novamente.',
+    () => {
+      const updatedItems = shoppingItems.map(item => (
+        item.id === id ? { ...item, name: name.trim(), quantity } : item
       ))
-      // Atualizar contagem pendente na lista
-      const delta = item.checked ? 1 : -1
-      setShoppingLists(shoppingLists.map(l => 
-        l.id === selectedList.id 
-          ? { ...l, pending_items: l.pending_items + delta }
-          : l
-      ))
-    } catch (err) {
-      console.error('Erro ao atualizar item:', err)
+      saveCollection(`${ITEMS_KEY}${selectedList.id}`, updatedItems)
+      setShoppingItems(updatedItems)
     }
-  }
+  )
 
-  const deleteShoppingItem = async (id) => {
-    const item = shoppingItems.find(i => i.id === id)
-    try {
-      await fetch(`/api/shopping-items/${id}`, { method: 'DELETE' })
-      setShoppingItems(shoppingItems.filter(i => i.id !== id))
-      // Atualizar contagem na lista
-      setShoppingLists(shoppingLists.map(l => 
-        l.id === selectedList.id 
-          ? { 
-              ...l, 
-              total_items: l.total_items - 1, 
-              pending_items: item.checked ? l.pending_items : l.pending_items - 1 
+  const updateShoppingItemQuantity = (id, quantity) => performAction(
+    'Não foi possível atualizar a quantidade. Tente novamente.',
+    () => {
+      const updatedItems = shoppingItems.map(item => (
+        item.id === id ? { ...item, quantity } : item
+      ))
+      saveCollection(`${ITEMS_KEY}${selectedList.id}`, updatedItems)
+      setShoppingItems(updatedItems)
+    }
+  )
+
+  const addScannedItems = (names) => {
+    if (!selectedList || names.length === 0) return false
+    return performAction('Não foi possível adicionar os itens. Tente novamente.', () => {
+      const newItems = names.map(name => ({
+        id: createId(),
+        name: name.trim(),
+        quantity: 1,
+        checked: false
+      }))
+      const updatedItems = [...shoppingItems, ...newItems]
+      const updatedLists = shoppingLists.map(list => (
+        list.id === selectedList.id
+          ? {
+              ...list,
+              total_items: (Number(list.total_items) || 0) + newItems.length,
+              pending_items: (Number(list.pending_items) || 0) + newItems.length
             }
-          : l
+          : list
       ))
-    } catch (err) {
-      console.error('Erro ao deletar item:', err)
-    }
+      saveCollection(`${ITEMS_KEY}${selectedList.id}`, updatedItems)
+      saveCollection(LISTS_KEY, updatedLists)
+      setShoppingItems(updatedItems)
+      setShoppingLists(updatedLists)
+      setActiveView('shopping-detail')
+    })
   }
 
-  const clearCompleted = async () => {
-    if (!selectedList) return
-    try {
-      await fetch(`/api/shopping-lists/${selectedList.id}/completed`, { method: 'DELETE' })
-      const completedCount = shoppingItems.filter(i => i.checked).length
-      setShoppingItems(shoppingItems.filter(item => !item.checked))
-      setShoppingLists(shoppingLists.map(l => 
-        l.id === selectedList.id 
-          ? { ...l, total_items: l.total_items - completedCount }
-          : l
+  const toggleShoppingItem = (id) => {
+    const item = shoppingItems.find(currentItem => currentItem.id === id)
+    if (!item || !selectedList) return
+
+    performAction('Não foi possível atualizar o item. Tente novamente.', () => {
+      const updatedItems = shoppingItems.map(currentItem => (
+        currentItem.id === id ? { ...currentItem, checked: !currentItem.checked } : currentItem
       ))
-    } catch (err) {
-      console.error('Erro ao limpar concluídos:', err)
-    }
+      const pendingDelta = item.checked ? 1 : -1
+      const updatedLists = shoppingLists.map(list => (
+        list.id === selectedList.id
+          ? { ...list, pending_items: list.pending_items + pendingDelta }
+          : list
+      ))
+      saveCollection(`${ITEMS_KEY}${selectedList.id}`, updatedItems)
+      saveCollection(LISTS_KEY, updatedLists)
+      setShoppingItems(updatedItems)
+      setShoppingLists(updatedLists)
+    })
+  }
+
+  const deleteShoppingItem = (id) => {
+    const item = shoppingItems.find(currentItem => currentItem.id === id)
+    if (!item || !selectedList) return
+
+    performAction('Não foi possível excluir o item. Tente novamente.', () => {
+      const updatedItems = shoppingItems.filter(currentItem => currentItem.id !== id)
+      const updatedLists = shoppingLists.map(list => (
+        list.id === selectedList.id
+          ? {
+              ...list,
+              total_items: list.total_items - 1,
+              pending_items: item.checked ? list.pending_items : list.pending_items - 1
+            }
+          : list
+      ))
+      saveCollection(`${ITEMS_KEY}${selectedList.id}`, updatedItems)
+      saveCollection(LISTS_KEY, updatedLists)
+      setShoppingItems(updatedItems)
+      setShoppingLists(updatedLists)
+    })
+  }
+
+  const clearCompleted = () => {
+    if (!selectedList) return
+    performAction('Não foi possível limpar os itens concluídos. Tente novamente.', () => {
+      const completedCount = shoppingItems.filter(item => item.checked).length
+      const updatedItems = shoppingItems.filter(item => !item.checked)
+      const updatedLists = shoppingLists.map(list => (
+        list.id === selectedList.id
+          ? { ...list, total_items: list.total_items - completedCount }
+          : list
+      ))
+      saveCollection(`${ITEMS_KEY}${selectedList.id}`, updatedItems)
+      saveCollection(LISTS_KEY, updatedLists)
+      setShoppingItems(updatedItems)
+      setShoppingLists(updatedLists)
+    })
   }
 
   const openList = (list) => {
@@ -204,27 +282,25 @@ function App() {
     setActiveView('shopping')
   }
 
-  const filteredNotes = notes.filter(note => 
+  const filteredNotes = notes.filter(note => (
     note.title.toLowerCase().includes(searchTerm.toLowerCase()) ||
     note.content.toLowerCase().includes(searchTerm.toLowerCase())
-  )
-
-  const totalPendingItems = shoppingLists.reduce((sum, l) => sum + l.pending_items, 0)
+  ))
+  const totalPendingItems = shoppingLists.reduce((sum, list) => sum + list.pending_items, 0)
 
   const renderContent = () => {
     switch (activeView) {
       case 'home':
         return (
-          <HomePage 
+          <HomePage
             pendingItems={totalPendingItems}
-            recentNotes={notes.length}
             onOpenShopping={() => setActiveView('shopping')}
             onOpenNotes={() => setActiveView('notes')}
           />
         )
       case 'shopping':
         return (
-          <ShoppingLists 
+          <ShoppingLists
             lists={shoppingLists}
             onSelectList={openList}
             onCreateList={() => setShowAddListModal(true)}
@@ -234,71 +310,96 @@ function App() {
         )
       case 'shopping-detail':
         return (
-          <ShoppingList 
+          <ShoppingList
             list={selectedList}
             items={shoppingItems}
             onAdd={addShoppingItem}
+            onEditItem={updateShoppingItem}
+            onUpdateQuantity={updateShoppingItemQuantity}
             onToggle={toggleShoppingItem}
             onDelete={deleteShoppingItem}
             onClearCompleted={clearCompleted}
+            onScan={() => setActiveView('scan-list')}
             onBack={closeList}
           />
         )
       case 'notes':
         return (
-          <NotesList 
-            notes={filteredNotes} 
+          <NotesList
+            notes={filteredNotes}
             onDelete={deleteNote}
+            onEdit={(note) => {
+              setEditingNote(note)
+              setActiveView('note-edit')
+            }}
             onBack={() => setActiveView('home')}
             searchTerm={searchTerm}
             setSearchTerm={setSearchTerm}
           />
         )
-      case 'settings':
+      case 'note-create':
         return (
-          <div className="settings-page">
-            <h2>Ajustes</h2>
-            <p>Em breve...</p>
-          </div>
+          <AddNoteModal
+            onAdd={addNote}
+            onClose={() => setActiveView('notes')}
+          />
         )
+      case 'note-edit':
+        return editingNote ? (
+          <AddNoteModal
+            note={editingNote}
+            onSave={updateNote}
+            onClose={() => {
+              setEditingNote(null)
+              setActiveView('notes')
+            }}
+          />
+        ) : null
+      case 'scan-list':
+        return selectedList ? (
+          <ScanListFlow
+            list={selectedList}
+            existingItems={shoppingItems}
+            onAddItems={addScannedItems}
+            onCancel={() => setActiveView('shopping-detail')}
+          />
+        ) : null
       default:
         return null
     }
   }
 
   return (
-    <div className="app">
+    <div className={`app ${['note-create', 'note-edit', 'scan-list'].includes(activeView) ? 'app-fullscreen' : ''} ${activeView === 'shopping-detail' ? 'app-shopping-detail' : ''}`}>
       {activeView === 'home' && <Header />}
-      
+
       <main className="content">
         {renderContent()}
       </main>
 
-      {activeView === 'notes' && (
-        <button className="fab" onClick={() => setShowAddNoteModal(true)}>
-          +
+      {actionError && <p className="app-error" role="alert">{actionError}</p>}
+
+      {(activeView === 'notes' || (activeView === 'shopping' && shoppingLists.length > 0)) && (
+        <button
+          className={`fab ${activeView === 'shopping' ? 'shopping-fab' : ''}`}
+          onClick={() => {
+            if (activeView === 'notes') setActiveView('note-create')
+            else setShowAddListModal(true)
+          }}
+          aria-label={activeView === 'notes' ? 'Criar nota' : 'Criar lista'}
+        >
+          <Icon name="add" className="fab-icon" />
         </button>
       )}
 
-      {activeView === 'shopping' && (
-        <button className="fab" onClick={() => setShowAddListModal(true)}>
-          +
-        </button>
-      )}
-
-      <BottomNav activeView={activeView} setActiveView={setActiveView} />
-
-      {showAddNoteModal && (
-        <AddNoteModal 
-          onAdd={addNote} 
-          onClose={() => setShowAddNoteModal(false)} 
-        />
+      {!['note-create', 'note-edit', 'scan-list'].includes(activeView) && (
+        <BottomNav activeView={activeView} setActiveView={setActiveView} />
       )}
 
       {showAddListModal && (
-        <AddListModal 
-          onAdd={createShoppingList} 
-          onClose={() => setShowAddListModal(false)} 
+        <AddListModal
+          onAdd={createShoppingList}
+          onClose={() => setShowAddListModal(false)}
         />
       )}
     </div>

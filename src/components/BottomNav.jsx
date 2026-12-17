@@ -1,9 +1,11 @@
+import Icon from './Icon'
+
 function BottomNav({ activeView, setActiveView }) {
+  const selectedView = activeView === 'shopping-detail' ? 'shopping' : activeView
   const navItems = [
-    { id: 'home', icon: '🏠', label: 'INÍCIO' },
-    { id: 'shopping', icon: '📋', label: 'LISTAS' },
-    { id: 'notes', icon: '📄', label: 'NOTAS' },
-    { id: 'settings', icon: '⚙️', label: 'AJUSTES' }
+    { id: 'home', icon: 'home', label: 'Início' },
+    { id: 'shopping', icon: 'lists', label: 'Listas' },
+    { id: 'notes', icon: 'note', label: 'Notas' }
   ]
 
   return (
@@ -11,10 +13,10 @@ function BottomNav({ activeView, setActiveView }) {
       {navItems.map(item => (
         <button
           key={item.id}
-          className={`nav-item ${activeView === item.id ? 'active' : ''}`}
+          className={`nav-item ${selectedView === item.id ? 'active' : ''}`}
           onClick={() => setActiveView(item.id)}
         >
-          <span className="nav-icon">{item.icon}</span>
+          <Icon name={item.icon} className="nav-icon" />
           <span className="nav-label">{item.label}</span>
         </button>
       ))}

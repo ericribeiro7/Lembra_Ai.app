@@ -92,6 +92,147 @@ async function compressImage(blob) {
   })
 }
 
+function blobToBase64(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result).split(',', 2)[1])
+    reader.onerror = () => reject(new Error('Não foi possível preparar a imagem.'))
+    reader.readAsDataURL(blob)
+  })
+}
+
+async function transcribeHandwrittenList(blob) {
+  const imageBase64 = await blobToBase64(blob)
+  const endpoint = import.meta.env.VITE_TRANSCRIPTION_API_URL || '/api/transcribe'
+  const response = await fetch(endpoint, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      imageBase64,
+      mimeType: blob.type || 'image/jpeg'
+    })
+  })
+  if (!response.ok) {
+    throw new Error('O serviço de transcrição não está disponível.')
+  }
+  const data = await response.json()
+  return Array.isArray(data.items) ? data.items : []
+}
+
+async function prepareImageForOcr(blob) {
+  const bitmap = await createImageBitmap(blob)
+  const scale = 2
+  const canvas = document.createElement('canvas')
+  canvas.width = bitmap.width * scale
+  canvas.height = bitmap.height * scale
+  const context = canvas.getContext('2d', { willReadFrequently: true })
+  if (!context) {
+    bitmap.close()
+    throw new Error('Não foi possível preparar a imagem para leitura.')
+  }
+
+  context.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
+  bitmap.close()
+
+  const image = context.getImageData(0, 0, canvas.width, canvas.height)
+  const pixels = image.data
+  const histogram = new Uint32Array(256)
+
+  for (let y = 2; y < canvas.height - 2; y += 1) {
+    let sum = 0
+    let sumSquares = 0
+    let brightPixels = 0
+    const samples = canvas.width
+    for (let x = 0; x < canvas.width; x += 1) {
+      const index = ((y * canvas.width) + x) * 4
+      const luminance = (
+        pixels[index] * 0.299 +
+        pixels[index + 1] * 0.587 +
+        pixels[index + 2] * 0.114
+      )
+      sum += luminance
+      sumSquares += luminance * luminance
+      if (luminance > 175) brightPixels += 1
+    }
+
+    const mean = sum / samples
+    const variance = (sumSquares / samples) - (mean * mean)
+    if (mean > 175 && mean < 235 && variance < 180 && brightPixels / samples > 0.75) {
+      for (let lineY = y - 1; lineY <= y + 1; lineY += 1) {
+        for (let x = 0; x < canvas.width; x += 1) {
+          const index = ((lineY * canvas.width) + x) * 4
+          pixels[index] = 255
+          pixels[index + 1] = 255
+          pixels[index + 2] = 255
+        }
+      }
+    }
+  }
+
+  for (let index = 0; index < pixels.length; index += 4) {
+    const luminance = Math.round(
+      (pixels[index] * 0.299) +
+      (pixels[index + 1] * 0.587) +
+      (pixels[index + 2] * 0.114)
+    )
+    histogram[luminance] += 1
+  }
+
+  let weightedSum = 0
+  let totalPixels = 0
+  for (let value = 0; value < 256; value += 1) {
+    weightedSum += value * histogram[value]
+    totalPixels += histogram[value]
+  }
+
+  let sumBefore = 0
+  let pixelsBefore = 0
+  let maximumVariance = -1
+  let threshold = 128
+  for (let value = 0; value < 256; value += 1) {
+    pixelsBefore += histogram[value]
+    if (pixelsBefore === 0) continue
+
+    const pixelsAfter = totalPixels - pixelsBefore
+    if (pixelsAfter === 0) break
+
+    sumBefore += value * histogram[value]
+    const meanBefore = sumBefore / pixelsBefore
+    const meanAfter = (weightedSum - sumBefore) / pixelsAfter
+    const variance = pixelsBefore * pixelsAfter * (meanBefore - meanAfter) ** 2
+    if (variance > maximumVariance) {
+      maximumVariance = variance
+      threshold = value
+    }
+  }
+
+  for (let index = 0; index < pixels.length; index += 4) {
+    const luminance = (
+      pixels[index] * 0.299 +
+      pixels[index + 1] * 0.587 +
+      pixels[index + 2] * 0.114
+    )
+    const contrasted = luminance < threshold
+      ? Math.max(0, luminance - 18)
+      : Math.min(255, luminance + 18)
+    pixels[index] = contrasted
+    pixels[index + 1] = contrasted
+    pixels[index + 2] = contrasted
+  }
+  context.putImageData(image, 0, 0)
+
+  return new Promise((resolve, reject) => {
+    canvas.toBlob(
+      prepared => {
+        if (prepared) resolve(prepared)
+        else reject(new Error('Não foi possível preparar a imagem para leitura.'))
+      },
+      'image/png',
+      1
+    )
+  })
+}
+
 function normalizeItemName(name) {
   return name
     .normalize('NFD')
@@ -137,9 +278,13 @@ function makeReviewItems(lines, imageContext, existingItems) {
   lines.forEach((line, index) => {
     const name = line.text
       .replace(/^\s*(?:[-*•☐□✓✔]+|\d+[.)])\s*/, '')
+      .replace(/[|~_`^\\]/g, '')
       .replace(/\s+/g, ' ')
       .trim()
     if (!name || name.length < 2 || isListHeading(name, index)) return
+
+    const legibleCharacters = (name.match(/[a-zA-ZÀ-ÿ]/g) || []).length
+    if (legibleCharacters / name.length < 0.6) return
 
     const normalizedName = normalizeItemName(name)
     if (!normalizedName) return
@@ -161,7 +306,7 @@ function makeReviewItems(lines, imageContext, existingItems) {
 
 function getOcrLines(data) {
   const blockLines = data.blocks?.flatMap(block => (
-    block.paragraphs.flatMap(paragraph => paragraph.lines)
+    (block.paragraphs || []).flatMap(paragraph => paragraph.lines || [])
   )) || []
   if (blockLines.length > 0) {
     return blockLines.map(line => ({
@@ -169,7 +314,13 @@ function getOcrLines(data) {
       bbox: line.bbox
     }))
   }
-  return data.text.split(/\r?\n/).map(text => ({ text, bbox: null }))
+  if (data.lines?.length > 0) {
+    return data.lines.map(line => ({
+      text: line.text,
+      bbox: line.bbox
+    }))
+  }
+  return (data.text || '').split(/\r?\n/).map(text => ({ text, bbox: null }))
 }
 
 async function createImageContext(blob) {
@@ -228,7 +379,28 @@ function ScanListFlow({ list, existingItems, onAddItems, onCancel }) {
 
     let worker
     try {
-      const { createWorker } = await import('tesseract.js')
+      setProgressLabel('Transcrevendo a escrita à mão...')
+      let aiDetectedItems = []
+
+      try {
+        const transcribedItems = await transcribeHandwrittenList(image)
+        aiDetectedItems = makeReviewItems(
+          transcribedItems.map(text => ({ text, bbox: null })),
+          await createImageContext(image),
+          existingItems
+        )
+      } catch (error) {
+        console.warn('Transcrição por IA indisponível; usando OCR local.', error)
+      }
+
+      if (aiDetectedItems.length > 0) {
+        setReviewItems(aiDetectedItems)
+        setCapturedImage(null)
+        setPhase('review')
+        return
+      }
+
+      const { createWorker, PSM } = await import('tesseract.js')
       if (runId !== runIdRef.current) return
 
       worker = await createWorker('por', 1, {
@@ -246,8 +418,19 @@ function ScanListFlow({ list, existingItems, onAddItems, onCancel }) {
       }
       workerRef.current = worker
 
+      let preparedImage = image
+      try {
+        preparedImage = await prepareImageForOcr(image)
+      } catch (error) {
+        console.warn('Não foi possível pré-processar a imagem; usando a foto original.', error)
+      }
+
       const [result, imageContext] = await Promise.all([
-        worker.recognize(image, {}, { blocks: true }),
+        worker.recognize(preparedImage, {
+          tessedit_pageseg_mode: PSM.SINGLE_BLOCK,
+          preserve_interword_spaces: '1',
+          tessedit_do_invert: '0'
+        }, { blocks: true, text: true }),
         createImageContext(image)
       ])
       if (runId !== runIdRef.current) return

@@ -103,7 +103,11 @@ function blobToBase64(blob) {
 
 async function transcribeHandwrittenList(blob) {
   const imageBase64 = await blobToBase64(blob)
-  const endpoint = import.meta.env.VITE_TRANSCRIPTION_API_URL || '/api/transcribe'
+  const configuredEndpoint = import.meta.env.VITE_TRANSCRIPTION_API_URL
+  if (Capacitor.isNativePlatform() && !configuredEndpoint) {
+    throw new Error('Configure o endereço do servidor antes de gerar o aplicativo.')
+  }
+  const endpoint = configuredEndpoint || '/api/transcribe'
   const response = await fetch(endpoint, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

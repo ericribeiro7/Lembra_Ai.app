@@ -1,4 +1,6 @@
 import express from 'express'
+import cors from 'cors'
+import { rateLimit } from 'express-rate-limit'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -6,11 +8,35 @@ const app = express()
 const port = Number(process.env.PORT || 3001)
 const geminiApiKey = process.env.GEMINI_API_KEY
 const distDirectory = path.join(path.dirname(fileURLToPath(import.meta.url)), 'dist')
+const allowedOrigins = new Set([
+  'https://localhost',
+  'capacitor://localhost',
+  process.env.RENDER_EXTERNAL_URL,
+  ...(process.env.ALLOWED_ORIGINS || '').split(',').map(origin => origin.trim())
+].filter(Boolean))
+const allowedImageTypes = new Set(['image/jpeg', 'image/png', 'image/webp'])
+const maxImageBase64Length = Math.ceil((5 * 1024 * 1024) / 3) * 4
 
+app.set('trust proxy', 1)
+app.use(cors({
+  origin: (origin, callback) => callback(null, !origin || allowedOrigins.has(origin)),
+  methods: ['GET', 'POST', 'OPTIONS'],
+  allowedHeaders: ['Content-Type'],
+  maxAge: 86400
+}))
 app.use(express.json({ limit: '8mb' }))
+app.get('/health', (request, response) => response.json({ status: 'ok' }))
 app.use(express.static(distDirectory))
 
-app.post('/api/transcribe', async (request, response) => {
+const transcriptionLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 20,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Limite de transcrições atingido. Tente novamente mais tarde.' }
+})
+
+app.post('/api/transcribe', transcriptionLimiter, async (request, response) => {
   if (!geminiApiKey) {
     response.status(503).json({ error: 'O serviço de transcrição não está configurado.' })
     return
@@ -19,6 +45,18 @@ app.post('/api/transcribe', async (request, response) => {
   const { imageBase64, mimeType } = request.body || {}
   if (!imageBase64 || typeof imageBase64 !== 'string') {
     response.status(400).json({ error: 'Imagem não enviada.' })
+    return
+  }
+  if (imageBase64.length > maxImageBase64Length) {
+    response.status(413).json({ error: 'A imagem excede o tamanho máximo permitido.' })
+    return
+  }
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(imageBase64)) {
+    response.status(400).json({ error: 'Formato de imagem inválido.' })
+    return
+  }
+  if (mimeType && !allowedImageTypes.has(mimeType)) {
+    response.status(415).json({ error: 'Formato de imagem não suportado.' })
     return
   }
 
@@ -41,7 +79,7 @@ Se não conseguir identificar nenhum item, retorne {"items":[]}.`
               { text: prompt },
               {
                 inlineData: {
-                  mimeType: mimeType?.startsWith('image/') ? mimeType : 'image/jpeg',
+                  mimeType: mimeType || 'image/jpeg',
                   data: imageBase64
                 }
               }
@@ -84,21 +122,40 @@ Se não conseguir identificar nenhum item, retorne {"items":[]}.`
       parsed = JSON.parse(text)
     } catch {
       const jsonMatch = text.match(/\{[\s\S]*\}/)
-      parsed = jsonMatch ? JSON.parse(jsonMatch[0]) : null
+      if (!jsonMatch) {
+        response.status(502).json({ error: 'O modelo retornou uma resposta inválida.' })
+        return
+      }
+      try {
+        parsed = JSON.parse(jsonMatch[0])
+      } catch {
+        response.status(502).json({ error: 'O modelo retornou uma resposta inválida.' })
+        return
+      }
     }
 
-    const items = Array.isArray(parsed?.items)
-      ? parsed.items
-          .filter(item => typeof item === 'string')
-          .map(item => item.trim())
-          .filter(item => item.length >= 2)
-      : []
+    if (!Array.isArray(parsed?.items) || parsed.items.some(item => typeof item !== 'string')) {
+      response.status(502).json({ error: 'O modelo retornou uma lista inválida.' })
+      return
+    }
+
+    const items = parsed.items
+      .map(item => item.trim())
+      .filter(item => item.length >= 2)
 
     response.json({ items })
   } catch (error) {
     console.error('Erro ao chamar Gemini:', error)
     response.status(502).json({ error: 'Não foi possível acessar o serviço de transcrição.' })
   }
+})
+
+app.use((error, request, response, next) => {
+  if (error.type === 'entity.too.large') {
+    response.status(413).json({ error: 'A imagem excede o tamanho máximo permitido.' })
+    return
+  }
+  next(error)
 })
 
 app.listen(port, () => {

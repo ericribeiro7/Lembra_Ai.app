@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "dev:server": "node --env-file=.env server.mjs",
-    "start": "node --env-file=.env server.mjs",
+    "start": "node server.mjs",
     "build": "vite build",
     "preview": "vite preview",
     "ionic:build": "vite build",
@@ -25,7 +25,9 @@
     "@capacitor/cli": "^8.1.0",
     "@capacitor/core": "^8.1.0",
     "@capacitor/filesystem": "^8.1.6",
+    "cors": "^2.8.6",
     "express": "^5.1.0",
+    "express-rate-limit": "^8.7.6",
     "react": "^19.2.4",
     "react-dom": "^19.2.4",
     "tesseract.js": "^7.0.0"

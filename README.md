@@ -4,10 +4,9 @@
 
 1. No Render, crie um Blueprint a partir deste repositório e informe `GEMINI_API_KEY` como segredo quando solicitado.
 2. Após o deploy, confirme que `https://<servico>.onrender.com/health` retorna `{"status":"ok"}`.
-3. Para gerar o APK com Gemini, configure o endereço público antes do build:
+3. O endpoint público já está configurado em `.env.production`. Gere os arquivos Android com:
 
    ```powershell
-   $env:VITE_TRANSCRIPTION_API_URL = 'https://<servico>.onrender.com/api/transcribe'
    npm run build
    npx cap sync android
    ```
